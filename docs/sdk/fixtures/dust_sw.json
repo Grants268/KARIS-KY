@@ -1,0 +1,11 @@
+{
+  "topics": [
+    "treasury_dust_swept",
+    "dust_sw"
+  ],
+  "data": {
+    "invoice_id": "INV001",
+    "token": "CTOKEN47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFL",
+    "amount": "7"
+  }
+}

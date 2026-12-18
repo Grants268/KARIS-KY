@@ -545,6 +545,33 @@ Code | Variant | Trigger | Action |
 
 ---
 
+## Part 10: Runtime Configuration (Fail-Fast Env Validation)
+
+Feature flags above are **on-chain** toggles. The backend's **runtime configuration** is a separate concern: environment variables that must be validated before the server boots.
+
+### 10.1 Fail-fast configuration module
+
+All backend environment variables are parsed and validated in a single config module (`backend/config.py`). The server refuses to boot on invalid or incomplete configuration, exiting nonzero with an itemized report of every problem found.
+
+- No ad hoc `os.environ.get(...)` defaults are permitted outside the config module.
+- Validation covers presence, shape (URLs, Stellar public keys, contract ID patterns, CORS origin lists), and mutual consistency (e.g. network passphrase must match the RPC URL's network).
+- Defaults never silently point at testnet; each deployment environment has an explicit, documented matrix row.
+
+### 10.2 Environment matrix
+
+The authoritative matrix of keys, defaults, and failure modes per environment (`local`, `testnet`, future `mainnet`) lives in [`docs/DEPLOYMENT_ENVIRONMENTS.md`](./DEPLOYMENT_ENVIRONMENTS.md). It is kept one-to-one with the config module and checked by tests.
+
+### 10.3 Relationship to feature flags
+
+| Concern | Mechanism | Where configured |
+|---------|-----------|------------------|
+| Contract capabilities | Feature flags (on-chain) | `set_feature_flag` admin entrypoint |
+| Backend runtime settings | Env vars (fail-fast validated) | `backend/config.py` + `.env` |
+
+Do not use feature flags for backend configuration, and do not use env vars to toggle contract features.
+
+---
+
 ## Summary
 
 Feature flags enable:
@@ -558,3 +585,5 @@ Feature flags enable:
 ✓ Audit trail (change history logged)
 
 Implement in v6+ to reduce redeployment burden and enable safer experimentation.
+
+Backend runtime configuration is validated fail-fast by `backend/config.py` against the environment matrix in `docs/DEPLOYMENT_ENVIRONMENTS.md`; the server will not boot with invalid or incomplete env vars.

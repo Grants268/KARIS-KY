@@ -30,17 +30,18 @@ Codes are grouped by domain so SDKs can map coarse categories without parsing va
 | Init / pricing | 1–13 | Initialization, invoice id, yield tiers, optional caps | 1, 13 |
 | Uninitialized metadata | 20–22 | Escrow or required addresses not configured | 20, 22 |
 | Dust sweep + SEP-41 safety | 30–42 | Terminal dust sweep and token transfer invariants | 30, 42 |
-| Attestation | 50–51 | Primary hash binding and append-only digest log | 50, 51 |
+| Attestation | 50–53 | Primary hash binding and append-only digest log | 50, 53 |
 | SME collateral | 60–62 | Off-chain collateral metadata record | 60, 62 |
 | Admin validation | 70–80 | Allowlist batch, funding target, investor cap, maturity, admin handover | 70, 80 |
 | Schema migration | 90–92 | `migrate` version checks | 90, 92 |
 | Funding | 100–111 | Investor deposits, batch funding, and contribution limits | 100, 111 |
-| Funding batch | 82–83 | [`fund_batch`] entry count bounds | 82, 83 |
+| Funding batch | 82–83 | [`batch_fund`] entry count bounds | 82, 83 |
 | Settlement / payout | 120–129 | Settle, withdraw, investor claims, payout math | 120, 129 |
 | Cancel / refund | 140–143 | Cancel funding and investor refunds | 140, 143 |
 | Legal-hold operations | 150–154 | Delayed compliance-hold lift workflow, terminal state guard | 150, 154 |
 | Beneficiary rotation | 160–162 | Governed SME address rotation | 160, 162 |
-| Admin handover / funding deadline | 163–164 | `accept_admin` and post-deadline funding | 163, 164 |
+| Yield slippage / funding deadline | 162–164 | Yield slippage detection and post-deadline funding | 162, 164 |
+| Admin handover / reserved | 181–183 | Admin handover pending, contract balance, reserved codes | 181, 183 |
 | Clone escrow | 170–171 | Clone settled escrow to create new instances | 170, 171 |
 | State export / import | 200–203 | Disaster recovery and network migration state snapshot and restore | 200, 203 |
 
@@ -83,8 +84,10 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 40 | `SenderBalanceDeltaMismatch` | `transfer_funding_token_with_balance_checks` | sender spent `!= amount` | Token fee/hook detected; use allowlisted token | typed |
 | 41 | `RecipientBalanceDeltaMismatch` | `transfer_funding_token_with_balance_checks` | recipient received `!= amount` | Token fee/hook detected; use allowlisted token | typed |
 | 42 | `SweepExceedsLiabilityFloor` | `sweep_terminal_dust` | `balance - sweep_amt < funded_amount - distributed_principal` | Reduce sweep; wait until liabilities refunded | typed |
-| 50 | `PrimaryAttestationAlreadyBound` | `bind_primary_attestation_hash` | primary hash already stored | Use `append_attestation_digest` for updates | typed |
+| 50 | `PrimaryAttestationAlreadyBound` | legacy mapping | Previously emitted when primary hash was already stored | Use code 53 for duplicate-bind handling | reserved (legacy) |
 | 51 | `AttestationAppendLogCapacityReached` | `append_attestation_digest` | log length `>= MAX_ATTESTATION_APPEND_ENTRIES` | Archive off-chain; log is bounded | typed |
+| 52 | `InvalidAttestationHashLength` | `bind_primary_attestation_hash` | digest length is not 32 bytes | Provide an exact 32-byte digest | typed |
+| 53 | `AttestationHashAlreadyBound` | `bind_primary_attestation_hash` | primary hash already stored | Use `append_attestation_digest` for updates | typed |
 | 60 | `CollateralAmountNotPositive` | `record_sme_collateral_commitment` | `amount <= 0` | Provide positive metadata amount | typed |
 | 61 | `CollateralAssetEmpty` | `record_sme_collateral_commitment` | asset symbol empty | Provide non-empty asset label | typed |
 | 62 | `CollateralTimestampBackwards` | `record_sme_collateral_commitment` | new timestamp `<` stored timestamp | Use monotonic timestamps | typed |
@@ -99,11 +102,12 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 78 | `NewCapBelowCurrentFunderCount` | `lower_max_unique_investors` | `new_cap < unique funder count` | Cap cannot evict existing funders | typed |
 | 79 | `MaturityUpdateNotOpen` | `update_maturity` | escrow status `!= 0` | Only update maturity while open | typed |
 | 80 | `NewAdminSameAsCurrent` | `propose_admin` | proposed admin equals current admin | Nominate a different admin | typed |
-| 82 | `FundingBatchEmpty` | `fund_batch` | `entries.len() == 0` | Pass at least one `(investor, amount)` pair | typed |
-| 83 | `FundingBatchTooLarge` | `fund_batch` | `entries.len() > MAX_FUND_BATCH` | Split into smaller batches | typed |
+| 82 | `FundingBatchEmpty` | `batch_fund` | `contributions.len() == 0` | Pass at least one `(investor, amount)` pair | typed |
+| 83 | `FundingBatchTooLarge` | `batch_fund` | `contributions.len() > MAX_FUND_BATCH` | Split into smaller batches | typed |
 | 90 | `MigrationVersionMismatch` | `migrate` | stored version `!= from_version` | Pass matching `from_version` | typed |
 | 91 | `AlreadyCurrentSchemaVersion` | `migrate` | `from_version >= SCHEMA_VERSION` | No migration needed | typed |
 | 92 | `NoMigrationPath` | `migrate` | `from_version < SCHEMA_VERSION` and no transform implemented | Redeploy or extend `migrate` | typed |
+| 93 | `MigrationAlreadyApplied` | `migrate` | Migration already applied to this instance; replay detected | Verify on-chain version; check migration nonce | typed |
 | 100 | `FundingAmountNotPositive` | `fund`, `fund_with_commitment` | `amount <= 0` | Pass positive funding amount | typed |
 | 101 | `FundingBelowMinContribution` | `fund`, `fund_with_commitment` | `amount < min_contribution` | Increase deposit to meet floor | typed |
 | 102 | `LegalHoldBlocksFunding` | `fund`, `fund_with_commitment` | legal hold active | Complete legal-hold clear workflow | typed |
@@ -115,7 +119,7 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 108 | `TieredSecondDeposit` | `fund_with_commitment` | investor already has principal and calls `fund_with_commitment` again | Use `fund()` for additional principal | typed |
 | 109 | `InvestorClaimTimeOverflow` | `fund_with_commitment` | `timestamp + lock_secs` overflows | Reduce lock duration | typed |
 | 110 | `FundedAmountOverflow` | `fund`, `fund_with_commitment`, `fund_batch` | `funded_amount + amount` overflows | Reduce deposit size | typed |
-| 111 | `CommitmentLockExceedsMaturity` | `fund_with_commitment` | `now + committed_lock_secs > maturity` (when maturity > 0) | Shorten lock or extend maturity before deposit | typed |
+| 111 | `CommitmentLockExceedsMaturity` | `fund_with_commitment` | `claim_not_before > escrow.maturity` (when maturity > 0); boundary is **inclusive**: `claim_not_before == maturity` is allowed | Shorten lock or extend maturity before deposit | typed |
 | 120 | `LegalHoldBlocksSettlement` | `settle` | legal hold active | Complete legal-hold clear workflow | typed |
 | 121 | `SettlementNotFunded` | `settle` | escrow status `!= 1` (funded) | Fund escrow before settlement | typed |
 | 122 | `MaturityNotReached` | `settle` | `ledger.timestamp() < maturity` (when maturity > 0) | Wait until maturity timestamp | typed |
@@ -133,19 +137,47 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 150 | `LegalHoldClearRequestMissing` | `set_legal_hold(false)`, `clear_legal_hold` | clearing with non-zero delay but no prior `request_clear_legal_hold` | Call `request_clear_legal_hold` first | typed |
 | 151 | `LegalHoldClearNotReady` | `set_legal_hold(false)`, `clear_legal_hold` | `ledger.timestamp() < clearable_at` | Wait until clear delay elapses | typed |
 | 152 | `LegalHoldClearDelayOverflow` | `request_clear_legal_hold` | `timestamp + delay` overflows `u64` | Reduce delay or timestamp | typed |
-| 153 | `FundingDeadlinePassed` | `init`, `fund`, `fund_with_commitment`, `fund_batch` | `funding_deadline` configured and `ledger.timestamp()` past deadline | Funding window closed; do not retry deposits | typed |
+| 153 | `FundingDeadlinePassed` | `init`, `fund`, `fund_with_commitment`, `batch_fund` | `funding_deadline` configured and `ledger.timestamp()` past deadline | Funding window closed; do not retry deposits | typed |
 | 154 | `LegalHoldSetOnTerminalEscrow` | `set_legal_hold` | escrow status >= 2 (settled, withdrawn, cancelled, archived) | Hold cannot be set on completed escrows | typed |
+| 207 | `LegalHoldRequiresGuardianConfirmation` | `set_legal_hold(true)`, `set_legal_hold_multisig(true)` | guardian configured and immediate activation attempted | Use `propose_legal_hold` then `confirm_legal_hold` | typed |
+| 208 | `LegalHoldProposalMissing` | `confirm_legal_hold` | no proposal is pending | Call `propose_legal_hold` first | typed |
+| 209 | `LegalHoldProposalExpired` | `confirm_legal_hold` | current ledger timestamp reached proposal expiry | Submit a new admin proposal | typed |
+| 210 | `LegalHoldAuthorityMismatch` | `propose_legal_hold`, `confirm_legal_hold` | supplied address differs from current admin or configured guardian | Use the configured authority address | typed |
+| 211 | `LegalHoldGuardianNotConfigured` | `propose_legal_hold` | escrow has no guardian | Use legacy `set_legal_hold(true)` or initialize with guardian | typed |
+| 212 | `LegalHoldAlreadyActive` | `propose_legal_hold` | hold is already active | Clear the current hold before proposing another | typed |
+| 213 | `LegalHoldGuardianSameAsAdmin` | `init_with_guardian` | guardian address equals admin address | Configure an independent guardian address | typed |
+| 217 | `LegalHoldBlocksMutation` | Non-whitelisted state-mutating entrypoints | legal hold active | Clear the hold or use an explicit recovery/maintenance entrypoint | typed |
 | 160 | `LegalHoldBlocksBeneficiaryRotation` | `rotate_beneficiary` | legal hold active | Clear hold before rotation | typed |
 | 161 | `RotationNotOpen` | `rotate_beneficiary` | status not `0` (open) or `1` (funded) | Rotation only before settlement | typed |
-| 162 | `NewSmeSameAsCurrent` | `rotate_beneficiary` | `new_sme == current sme_address` | Pass a different beneficiary | typed |
-| 163 | `NoPendingAdmin` | `accept_admin` | no pending admin nomination stored | Call `propose_admin` first | typed |
-| 164 | `FundingDeadlinePassed` | `init`, `fund`, `fund_with_commitment`, `fund_batch` | `funding_deadline` configured and `ledger.timestamp()` past deadline | Funding window closed; do not retry deposits | typed |
+| 162 | `YieldSlippageDetected` | `claim_investor_payout` | actual yield differs from expected yield exceeding configured threshold | Review yield configuration or threshold | typed |
+| 163 | `YieldSlippageThresholdOutOfRange` | `init` | yield slippage threshold not in `0..=10_000` bps | Fix slippage threshold configuration | typed |
+| 164 | `FundingDeadlinePassed` | `init`, `fund`, `fund_with_commitment`, `batch_fund` | `funding_deadline` configured and `ledger.timestamp()` past deadline | Funding window closed; do not retry deposits | typed |
+| 165 | `DisputePausedBlocksFunding` | `fund`, `fund_with_commitment` | dispute pause active | Wait for dispute pause to expire or resume | typed |
+| 166 | `DisputePausedBlocksSettlement` | `settle` | dispute pause active | Wait for dispute pause to expire or resume | typed |
+| 167 | `DisputePausedBlocksWithdrawal` | `withdraw` | dispute pause active | Wait for dispute pause to expire or resume | typed |
+| 168 | `DisputePausedBlocksInvestorClaims` | `claim_investor_payout` | dispute pause active | Wait for dispute pause to expire or resume | typed |
+| 169 | `DisputePauseDurationNotPositive` | `pause_dispute` | pause duration `<= 0` | Pass a positive duration in seconds | typed |
+| 170 | `DisputeTicketIdEmpty` | `pause_dispute` | dispute ticket reference empty | Provide a non-empty ticket id | typed |
+| 171 | `NoPauseActive` | `resume_dispute` | no dispute pause currently active | Pause dispute first before resuming | typed |
+| 172 | `LedgerTimestampOverflow` | `pause_dispute`, `fund_with_commitment` | `now + duration` would overflow `u64` | Reduce duration or wait for lower timestamp | typed |
+| 173 | `InvestorNotVerified` | `fund`, `fund_with_commitment` | investor not verified by configured KYC provider | Complete KYC verification first | typed |
+| 174 | `InsufficientAdminRole` | admin-gated entrypoints | caller's admin role does not meet minimum required level | Require appropriate admin role | typed |
+| 175 | `InvalidAdminRoleList` | `set_admin_roles` | role list is empty, oversized, or contains duplicates | Pass valid non-empty unique role list | typed |
+| 176 | `MultisigThresholdInvalid` | `init_multisig_policy` | threshold is 0 or exceeds signer count | Set threshold between 1 and signer count | typed |
+| 177 | `MultisigSignerListInvalid` | `init_multisig_policy` | signers list is empty, oversized, or has duplicates | Pass valid non-empty unique signer list | typed |
+| 178 | `MultisigOperationsListEmpty` | `init_multisig_policy` | operations list is empty or oversized | Pass valid non-empty operations list | typed |
+| 179 | `MultisigInsufficientSigners` | multisig-gated entrypoints | fewer distinct signers than required threshold | Collect additional co-signatures | typed |
+| 180 | `MultisigSignerNotAuthorized` | multisig-gated entrypoints | signer not in policy or duplicate signer in call | Use authorized signers without duplicates | typed |
+| 181 | `NewSmeSameAsCurrent` | `rotate_beneficiary` | `new_sme == current sme_address` | Pass a different beneficiary | typed |
+| 182 | `NoPendingAdmin` | `accept_admin` | no pending admin nomination stored | Call `propose_admin` first | typed |
+| 183 | `InsufficientContractBalance` | `withdraw` | contract token balance `< funded_amount` | Ensure sufficient token balance in contract | typed |
 | 170 | `CloneNotSettled` | `clone_settled_escrow` | template escrow status `!= 2` (settled) | Use a settled escrow as template | typed |
 | 171 | `CloneAmountNotPositive` | `clone_settled_escrow` | `new_amount <= 0` | Pass a positive invoice amount for the clone | typed |
 | 200 | `ExportNotInitialized` | `export_state` | `DataKey::Escrow` missing (escrow not initialized) | Call `init` first | typed |
 | 201 | `ImportAlreadyInitialized` | `import_state` | `DataKey::Escrow` already exists (target not fresh) | Import only onto freshly deployed contract | typed |
 | 202 | `ImportSchemaMismatch` | `import_state` | `snapshot.schema_version != SCHEMA_VERSION` | Export from contract running same SCHEMA_VERSION | typed |
 | 203 | `ImportChecksumMismatch` | `import_state` | recomputed checksum differs from snapshot checksum | State was tampered with; verify export file | typed |
+| 206 | `DisputePauseDurationExceedsMax` | `pause_dispute` | `duration_secs > MAX_DISPUTE_PAUSE_DURATION_SECS` | Choose a duration within the maximum pause window | typed |
 
 ### Legacy panic strings (migration aid)
 
@@ -196,11 +228,12 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 78 | `new cap cannot be below current unique funder count` |
 | 79 | `Maturity can only be updated in Open state` |
 | 80 | `New admin must differ from current admin` |
-| 82 | `fund_batch entries vector must be non-empty` |
-| 83 | `fund_batch entries vector length exceeds MAX_FUND_BATCH` |
+| 82 | `batch_fund contributions vector must be non-empty` |
+| 83 | `batch_fund contributions vector length exceeds MAX_FUND_BATCH` |
 | 90 | `from_version does not match stored version` |
 | 91 | `Already at current schema version` |
 | 92 | `No migration path from version 0 - extend migrate or redeploy` |
+| 93 | `Migration has already been applied to this instance` |
 | 100 | `Funding amount must be positive` |
 | 101 | `funding amount below min_contribution floor` |
 | 102 | `Legal hold blocks new funding while active` |
@@ -232,13 +265,28 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 152 | `legal hold clear delay overflow` |
 | 160 | `Legal hold blocks beneficiary rotation` |
 | 161 | `Beneficiary rotation not permitted in current escrow state` |
-| 162 | `New SME address must differ from current beneficiary` |
-| 163 | `No pending admin` |
+| 162 | `Yield slippage detected` |
+| 163 | `Yield slippage threshold out of range` |
 | 164 | `Funding deadline has passed` |
-| 200 | `Escrow not initialized (cannot export)` |
-| 201 | `Import target already initialized` |
-| 202 | `Import schema version mismatch` |
-| 203 | `Import checksum mismatch` |
+| 165 | `Dispute pause blocks funding` |
+| 166 | `Dispute pause blocks settlement` |
+| 167 | `Dispute pause blocks withdrawal` |
+| 168 | `Dispute pause blocks investor claims` |
+| 169 | `Dispute pause duration not positive` |
+| 170 | `Dispute ticket id empty` |
+| 171 | `No pause active` |
+| 172 | `Ledger timestamp overflow` |
+| 173 | `Investor not verified` |
+| 174 | `Insufficient admin role` |
+| 175 | `Invalid admin role list` |
+| 176 | `Multisig threshold invalid` |
+| 177 | `Multisig signer list invalid` |
+| 178 | `Multisig operations list empty` |
+| 179 | `Multisig insufficient signers` |
+| 180 | `Multisig signer not authorized` |
+| 181 | `New SME address must differ from current beneficiary` |
+| 182 | `No pending admin` |
+| 183 | `Insufficient contract balance` |
 
 ## Client Guidance
 
@@ -257,13 +305,14 @@ Recommended SDK category mappings:
 | 70–80, 82–83 | Administrative validation or batch-funding bounds failure |
 | 90–92 | Migration failure |
 | 100–111 | Funding failure |
-| 163 | Admin handover not pending |
-| 164 | Funding deadline expired |
+| 162–164 | Yield slippage or funding deadline failure |
+| 165–172 | Dispute pause or timestamp overflow failure |
+| 173–180 | KYC, admin role, or multisig policy failure |
+| 181–183 | Admin handover or contract balance failure |
 | 120–129 | Settlement, withdrawal, or investor payout failure |
 | 140–143 | Cancellation or refund failure |
 | 150–152 | Legal-hold clear workflow failure |
-| 160–162 | Beneficiary rotation failure |
-| 200–203 | State export/import failure (disaster recovery) |
+| 160–162 | Beneficiary rotation or yield slippage failure |
 
 ## Security Notes
 

@@ -1,0 +1,10 @@
+{
+  "topics": [
+    "legal_hold_clear_requested",
+    "lh_req",
+    "INV001"
+  ],
+  "data": {
+    "clearable_at": 1714270800
+  }
+}

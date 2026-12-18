@@ -1,0 +1,10 @@
+{
+  "topics": [
+    "allowlist_enabled_changed",
+    "al_ena"
+  ],
+  "data": {
+    "invoice_id": "INV001",
+    "active": 1
+  }
+}

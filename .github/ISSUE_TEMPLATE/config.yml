@@ -1,0 +1,18 @@
+blank_issues_enabled: true
+
+contact_links:
+  - name: Contributor guide
+    url: https://github.com/karis-ky/KARIS-KY/blob/main/CONTRIBUTING.md
+    about: >
+      Read CONTRIBUTING.md before opening an issue: prerequisites, test
+      commands, drift gates, branch conventions, and the issue taxonomy.
+
+  - name: Operator runbook
+    url: https://github.com/karis-ky/KARIS-KY/blob/main/docs/OPERATOR_RUNBOOK.md
+    about: Deployment, upgrade, and rollback procedures for production operators.
+
+  - name: Dependency policy
+    url: https://github.com/karis-ky/KARIS-KY/blob/main/docs/escrow-dependency-policy.md
+    about: >
+      How to report dependency risk, request updates, or trigger the emergency
+      bump process.

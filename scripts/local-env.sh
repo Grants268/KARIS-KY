@@ -17,6 +17,14 @@
 #   - Docker (`docker --version`)
 #   - jq (`jq --version`) for JSON parsing
 #
+# Environment contract:
+#   The exported variables below are the single source of truth for the
+#   backend's fail-fast config module (backend/config.py) and the
+#   docker-compose stack. Every key exported here is documented in
+#   docs/DEPLOYMENT_ENVIRONMENTS.md under the "local" matrix row; do not
+#   add ad hoc variables elsewhere.
+=======
+#
 # What this script does:
 #   1. Checks prerequisites
 #   2. Starts a local Soroban validator (Docker container)
@@ -35,10 +43,21 @@ set -euo pipefail
 
 # ── Configuration ───────────────────────────────────────────────────────────
 
+# Canonical defaults — must match backend/config.py and scripts/.env.example
 NETWORK_NAME="${NETWORK_NAME:-local}"
 RPC_URL="${RPC_URL:-http://localhost:8000/soroban/rpc}"
 NETWORK_PASSPHRASE="${NETWORK_PASSPHRASE:-Standalone Network ; February 2017}"
 CONTAINER_NAME="${CONTAINER_NAME:-stellar-local}"
+
+# Backend runtime configuration (validated at startup by backend/config.py)
+APP_ENV="${APP_ENV:-local}"
+BACKEND_HOST="${BACKEND_HOST:-0.0.0.0}"
+BACKEND_PORT="${BACKEND_PORT:-8080}"
+LOG_LEVEL="${LOG_LEVEL:-INFO}"
+CORS_ORIGINS="${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}"
+CONTRACT_ID_PATTERN="${CONTRACT_ID_PATTERN:-^C[A-Z2-7]{55}$}"
+READINESS_PATH="${READINESS_PATH:-/ready}"
+=======
 
 WASM_TARGET="wasm32-unknown-unknown"
 WASM_PATH="target/${WASM_TARGET}/release/karis_ky_escrow.wasm"
@@ -87,7 +106,7 @@ stellar container start local
 
 # Wait for the RPC to become ready
 info "Waiting for RPC endpoint to become ready..."
-for i in $(seq 1 30); do
+for ((attempt = 0; attempt < 30; attempt++)); do
   if curl -s "${RPC_URL}" >/dev/null 2>&1; then
     break
   fi
@@ -190,6 +209,14 @@ export CONTRACT_ID
 export NETWORK_NAME
 export RPC_URL
 export NETWORK_PASSPHRASE
+export APP_ENV
+export BACKEND_HOST
+export BACKEND_PORT
+export LOG_LEVEL
+export CORS_ORIGINS
+export CONTRACT_ID_PATTERN
+export READINESS_PATH
+=======
 
 if [[ "${BASH_SOURCE[0]}" != "${0}" ]]; then
   echo ""
@@ -213,6 +240,14 @@ else
   echo "export NETWORK_NAME=\"${NETWORK_NAME}\""
   echo "export RPC_URL=\"${RPC_URL}\""
   echo "export NETWORK_PASSPHRASE=\"${NETWORK_PASSPHRASE}\""
+  echo "export APP_ENV=\"${APP_ENV}\""
+  echo "export BACKEND_HOST=\"${BACKEND_HOST}\""
+  echo "export BACKEND_PORT=\"${BACKEND_PORT}\""
+  echo "export LOG_LEVEL=\"${LOG_LEVEL}\""
+  echo "export CORS_ORIGINS=\"${CORS_ORIGINS}\""
+  echo "export CONTRACT_ID_PATTERN=\"${CONTRACT_ID_PATTERN}\""
+  echo "export READINESS_PATH=\"${READINESS_PATH}\""
+=======
   echo ""
 fi
 
@@ -225,6 +260,12 @@ echo ""
 echo "  Contract ID:  ${CONTRACT_ID}"
 echo "  Token ID:     ${TOKEN_ID}"
 echo "  Network:      ${NETWORK_NAME} (${RPC_URL})"
+echo "  Backend:      http://localhost:${BACKEND_PORT}${READINESS_PATH}"
+echo ""
+echo "  Containerized stack (chain → deploy → backend):"
+echo "    docker compose up -d stellar-local"
+echo "    bash scripts/local-env.sh"
+echo "    docker compose up -d backend frontend"
 echo ""
 echo "  Quick start — initialize an escrow:"
 echo ""

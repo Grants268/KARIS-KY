@@ -1,0 +1,11 @@
+{
+  "topics": [
+    "sme_withdrew",
+    "sme_wd",
+    "INV001"
+  ],
+  "data": {
+    "amount": "10000000000",
+    "recipient": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+  }
+}

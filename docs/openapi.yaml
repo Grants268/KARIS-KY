@@ -5,7 +5,7 @@ info:
   version: "1.0.0"
   description: |
     REST API for the karis-ky global invoice liquidity network on Stellar.
-    Exposes health, API info, invoice management, and escrow lifecycle endpoints.
+    Exposes the health check and contract summary endpoints served by the backend.
     All monetary amounts are in the smallest unit (stroops: 1 XLM = 10,000,000 stroops).
   contact:
     name: karis-ky
@@ -13,9 +13,9 @@ info:
     name: MIT
 
 servers:
-  - url: https://api.karis-ky.io/v1
+  - url: https://api.karis-ky.io
     description: Production
-  - url: http://localhost:4000/v1
+  - url: http://localhost:4000
     description: Local development
 
 # ---------------------------------------------------------------------------
@@ -201,6 +201,25 @@ components:
           format: date-time
           example: "2026-03-23T21:46:03Z"
 
+    ContractSummaryResponse:
+      type: object
+      required: [contract_id, network, invoice_count]
+      properties:
+        contract_id:
+          type: string
+          description: Deployed Soroban contract identifier.
+          example: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+        network:
+          type: string
+          enum: [mainnet, testnet, futurenet]
+          example: testnet
+        invoice_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of invoices tracked by the contract.
+          example: 42
+
     ApiInfoResponse:
       type: object
       required: [name, version, network]
@@ -230,6 +249,165 @@ components:
         message:
           type: string
           example: "Invoice INV-1023 not found."
+
+    # -- Cursor pagination ---------------------------------------------------
+
+    Cursor:
+      type: string
+      maxLength: 512
+      pattern: "^[A-Za-z0-9_-]+$"
+      description: |
+        Opaque pagination token returned by a previous page of a paginated
+        endpoint. Clients MUST treat it as an opaque string and MUST NOT parse,
+        construct, or compare cursors themselves.
+
+        Encoding: base64url (RFC 4648 §5, no padding) of a compact JSON object
+        `{"v":1,"k":"<sort key>","id":"<tie-breaker id>"}`. The current version
+        is `1`; the encoding is frozen by compatibility tests and any change
+        requires a deliberate version bump.
+
+        Ordering: results are always returned in descending order of the sort
+        key (newest first), with the tie-breaker id descending as well. For
+        investor history the sort key is the ledger timestamp of the funding
+        event and the tie-breaker is the event sequence number; for aggregate
+        endpoints the sort key is the aggregate bucket start timestamp and the
+        tie-breaker is the bucket key.
+
+        Stability under concurrent writes: cursors are keyset-based (not
+        offset-based), so pages never skip or duplicate items that were already
+        visible when the first page was requested. Items inserted after the
+        first page was requested may appear on subsequent pages if they sort
+        before the cursor position; items deleted after the first page was
+        requested are simply omitted. A cursor is valid for the lifetime of
+        the underlying data and does not expire.
+      example: "eyJ2IjoxLCJrIjoiMTcwMDAwMDAwMCIsImlkIjoiNDIifQ"
+
+    PageInfo:
+      type: object
+      required: [has_more]
+      properties:
+        next_cursor:
+          allOf:
+            - $ref: "#/components/schemas/Cursor"
+          nullable: true
+          description: |
+            Cursor to pass as `cursor` to fetch the next page. `null` when
+            `has_more` is `false`.
+        has_more:
+          type: boolean
+          description: Whether more items exist after this page.
+          example: true
+        limit:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          description: Maximum number of items requested for this page.
+          example: 50
+
+    InvestorHistoryEntry:
+      type: object
+      required: [invoice_id, investor_address, amount, ledger_timestamp, event_seq]
+      properties:
+        invoice_id:
+          $ref: "#/components/schemas/InvoiceId"
+        investor_address:
+          $ref: "#/components/schemas/StellarAddress"
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Contribution amount in stroops.
+          example: 50000000000
+        ledger_timestamp:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Ledger timestamp of the funding event (primary sort key, descending).
+          example: 1700000000
+        event_seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Event sequence number (tie-breaker, descending).
+          example: 42
+
+    InvestorHistoryResponse:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvestorHistoryEntry"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    AggregateBucket:
+      type: object
+      required: [bucket_start, bucket_key, total_amount, funding_count]
+      properties:
+        bucket_start:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Start timestamp of the aggregate bucket (primary sort key, descending).
+          example: 1700000000
+        bucket_key:
+          type: string
+          description: Stable identifier of the aggregate bucket (tie-breaker, descending).
+          example: "INV-1023"
+        total_amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of contributions in the bucket, in stroops.
+          example: 150000000000
+        funding_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of funding events in the bucket.
+          example: 3
+
+    AggregateResponse:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AggregateBucket"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+  # -------------------------------------------------------------------------
+  # Reusable parameters
+  # -------------------------------------------------------------------------
+  parameters:
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque pagination cursor returned as `page_info.next_cursor` by a
+        previous page. Omit to request the first page. See the `Cursor` schema
+        for encoding, ordering, and stability guarantees.
+      schema:
+        $ref: "#/components/schemas/Cursor"
+
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of items to return per page.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 200
+        default: 50
+=======
 
   # -------------------------------------------------------------------------
   # Reusable responses
@@ -282,13 +460,13 @@ paths:
 
   # -- Health ----------------------------------------------------------------
 
-  /health:
+  /api/health:
     get:
       operationId: getHealth
       summary: Health check
-      description: Returns `200 ok` when the service is running. No authentication required.
-      security: []
+      description: Returns the current service health status and server timestamp.
       tags: [Health]
+      security: []
       responses:
         "200":
           description: Service is healthy.
@@ -296,281 +474,116 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
-              example:
-                status: ok
-                timestamp: "2026-03-23T21:46:03Z"
         "500":
           $ref: "#/components/responses/InternalServerError"
 
-  # -- API Info --------------------------------------------------------------
+  # -- Contract summary ------------------------------------------------------
 
-  /info:
+  /api/contract-summary:
     get:
-      operationId: getApiInfo
-      summary: API metadata
-      description: Returns the API name, version, and target Stellar network. No authentication required.
+      operationId: getContractSummary
+      summary: Contract summary
+      description: Returns a summary of the deployed Soroban contract and its tracked invoices.
+      tags: [Contract]
       security: []
-      tags: [Info]
       responses:
         "200":
-          description: API metadata.
+          description: Contract summary retrieved successfully.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ApiInfoResponse"
-              example:
-                name: karis-ky API
-                version: "1.0.0"
-                network: mainnet
-                docs_url: "https://docs.karis-ky.io"
+                $ref: "#/components/schemas/ContractSummaryResponse"
         "500":
           $ref: "#/components/responses/InternalServerError"
 
-  # -- Invoices --------------------------------------------------------------
+  # -- Investor history ------------------------------------------------------
 
-  /invoices:
+  /api/investors/{investor_address}/history:
     get:
-      operationId: listInvoices
-      summary: List invoices
-      description: Returns a paginated list of invoice summaries visible to the authenticated caller.
-      tags: [Invoices]
+      operationId: getInvestorHistory
+      summary: Investor funding history
+      description: |
+        Returns the funding history for an investor, newest first, using
+        keyset cursor pagination.
+
+        Ordering: descending by `ledger_timestamp`, then descending by
+        `event_seq` (tie-breaker). The cursor is opaque; see the `Cursor`
+        schema for encoding and stability guarantees under concurrent writes.
+      tags: [Investors]
       parameters:
-        - name: status
-          in: query
-          required: false
+        - name: investor_address
+          in: path
+          required: true
+          description: Investor Stellar address.
           schema:
-            $ref: "#/components/schemas/EscrowStatus"
-          description: Filter by escrow status.
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 20
-        - name: offset
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
+            $ref: "#/components/schemas/StellarAddress"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
       responses:
         "200":
-          description: Paginated invoice list.
+          description: A page of investor history entries.
           content:
             application/json:
               schema:
-                type: object
-                required: [data, total]
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/InvoiceSummary"
-                  total:
-                    type: integer
-                    minimum: 0
+                $ref: "#/components/schemas/InvestorHistoryResponse"
+        "400":
+          description: Invalid cursor or limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: INVALID_CURSOR
+                message: "Cursor is malformed or unsupported."
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
 
-  /invoices/{invoiceId}:
-    parameters:
-      - name: invoiceId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/InvoiceId"
+  # -- Aggregates ------------------------------------------------------------
 
+  /api/aggregates:
     get:
-      operationId: getInvoice
-      summary: Get invoice escrow
-      description: Returns the full escrow state for a single invoice.
-      tags: [Invoices]
-      responses:
-        "200":
-          description: Invoice escrow detail.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvoiceEscrow"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  # -- Escrow lifecycle ------------------------------------------------------
-
-  /escrow:
-    post:
-      operationId: initEscrow
-      summary: Initialise invoice escrow
+      operationId: getAggregates
+      summary: Funding aggregates
       description: |
-        Creates a new on-chain escrow for an invoice via the `LiquifactEscrow.init` contract call.
-        The caller must be authenticated and authorised to act on behalf of the SME.
-      tags: [Escrow]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/InitEscrowRequest"
-            example:
-              invoice_id: "INV-1023"
-              sme_address: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
-              buyer_address: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
-              amount: 100000000000
-              yield_bps: 800
-              maturity: 1000
-      responses:
-        "201":
-          description: Escrow created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvoiceEscrow"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "422":
-          $ref: "#/components/responses/UnprocessableEntity"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
+        Returns funding aggregates grouped into buckets, newest first, using
+        the same keyset cursor pagination conventions as investor history.
 
-  /escrow/{invoiceId}/fund:
-    post:
-      operationId: fundEscrow
-      summary: Fund an escrow
-      description: |
-        Records an investor contribution via `LiquifactEscrow.fund`.
-        Status transitions to `1` (funded) when `funded_amount >= funding_target`.
-      tags: [Escrow]
+        Ordering: descending by `bucket_start`, then descending by `bucket_key`
+        (tie-breaker). The cursor is opaque; see the `Cursor` schema for
+        encoding and stability guarantees under concurrent writes.
+      tags: [Aggregates]
       parameters:
-        - name: invoiceId
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/InvoiceId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/FundEscrowRequest"
-            example:
-              investor_address: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
-              amount: 50000000000
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
       responses:
         "200":
-          description: Updated escrow state after funding.
+          description: A page of aggregate buckets.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/InvoiceEscrow"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          description: Escrow is not open for funding (status ≠ 0).
+                $ref: "#/components/schemas/AggregateResponse"
+        "400":
+          description: Invalid cursor or limit.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
-                error: INVALID_STATE
-                message: "Escrow not open for funding."
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /escrow/{invoiceId}/confirm:
-    post:
-      operationId: confirmPayment
-      summary: Confirm buyer payment
-      description: |
-        Records the buyer's explicit confirmation of payment via `LiquifactEscrow.confirm_payment`.
-        Required before the SME can settle the escrow.
-      tags: [Escrow]
-      parameters:
-        - name: invoiceId
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/InvoiceId"
-      responses:
-        "200":
-          description: Updated escrow state after confirmation.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvoiceEscrow"
+                error: INVALID_CURSOR
+                message: "Cursor is malformed or unsupported."
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          description: Escrow is not in funded state or payment already confirmed.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              example:
-                error: INVALID_STATE
-                message: "Escrow must be funded before payment confirmation."
         "500":
           $ref: "#/components/responses/InternalServerError"
 
-  /escrow/{invoiceId}/settle:
-    post:
-      operationId: settleEscrow
-      summary: Settle an escrow
-      description: |
-        Marks the escrow as settled via `LiquifactEscrow.settle`.
-        Requires status `1` (funded) AND explicit buyer confirmation (`is_paid` = true).
-        Transitions to status `2` (settled), releasing principal + yield to investors.
-      tags: [Escrow]
-      parameters:
-        - name: invoiceId
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/InvoiceId"
-      responses:
-        "200":
-          description: Updated escrow state after settlement.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvoiceEscrow"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          description: Escrow is not in funded state (status ≠ 1).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              example:
-                error: INVALID_STATE
-                message: "Escrow must be funded before settlement."
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-# ---------------------------------------------------------------------------
-# Tags
-# ---------------------------------------------------------------------------
 tags:
   - name: Health
-    description: Service liveness probe.
-  - name: Info
-    description: API metadata.
-  - name: Invoices
-    description: Read invoice escrow state.
-  - name: Escrow
-    description: Escrow lifecycle — init, fund, settle.
+    description: Service health and readiness.
+  - name: Contract
+    description: Soroban contract metadata and summaries.
+  - name: Investors
+    description: Investor history and funding activity.
+  - name: Aggregates
+    description: Aggregated funding metrics.

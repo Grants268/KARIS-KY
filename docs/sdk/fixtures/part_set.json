@@ -1,0 +1,10 @@
+{
+  "topics": [
+    "escrow_partial_settle",
+    "part_set",
+    "INV001"
+  ],
+  "data": {
+    "funded_amount": "5000000000"
+  }
+}

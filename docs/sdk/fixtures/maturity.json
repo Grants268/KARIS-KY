@@ -1,0 +1,11 @@
+{
+  "topics": [
+    "maturity_updated_event",
+    "maturity",
+    "INV001"
+  ],
+  "data": {
+    "old_maturity": 1714184400,
+    "new_maturity": 1716776400
+  }
+}
