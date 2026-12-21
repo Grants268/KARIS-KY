@@ -1,0 +1,11 @@
+{
+  "topics": [
+    "max_unique_investors_cap_lowered",
+    "inv_cap",
+    "INV001"
+  ],
+  "data": {
+    "old_cap": 100,
+    "new_cap": 50
+  }
+}

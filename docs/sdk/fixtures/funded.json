@@ -1,0 +1,15 @@
+{
+  "topics": [
+    "escrow_funded",
+    "funded",
+    "INV001",
+    "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+  ],
+  "data": {
+    "amount": "1000000000",
+    "funded_amount": "5000000000",
+    "status": 0,
+    "investor_effective_yield_bps": 500,
+    "tier_lock_secs": 7776000
+  }
+}

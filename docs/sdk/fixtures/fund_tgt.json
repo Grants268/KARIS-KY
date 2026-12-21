@@ -1,0 +1,11 @@
+{
+  "topics": [
+    "funding_target_updated",
+    "fund_tgt",
+    "INV001"
+  ],
+  "data": {
+    "old_target": "10000000000",
+    "new_target": "12000000000"
+  }
+}

@@ -19,8 +19,8 @@ procedure per environment.
 | Environment | Config file | Network | RPC URL | Was it the real money? |
 |-------------|------------|---------|---------|------------------------|
 | Testnet | [`.env.testnet`](../.env.testnet) | `testnet` | `https://soroban-testnet.stellar.org` | No |
-| Staging | [`.env.staging`](../.env.staging) | `staging` | internal staging RPC | No (mirror topology) |
-| Mainnet | [`.env.mainnet`](../.env.mainnet) | `mainnet` | `https://soroban-mainnet.stellar.org` | **Yes** |
+| Staging | `.env.staging` | `staging` | internal staging RPC | No (mirror topology) |
+| Mainnet | `.env.mainnet` | `mainnet` | `https://soroban-mainnet.stellar.org` | **Yes** |
 
 Schema version: **7** — must match `pub const SCHEMA_VERSION` in `escrow/src/lib.rs`. Interface version: **2**.
 
@@ -96,7 +96,7 @@ mainnet secret in any other environment.
 What **does not** change between environments:
 
 - The WASM artifact (the same compiled binary is deployed to all three).
-- `SCHEMA_VERSION` (7) and `CONTRACT_INTERFACE_VERSION` (2) — both are source-code constants.
+- `SCHEMA_VERSION` (8) and `CONTRACT_INTERFACE_VERSION` (1) — both are source-code constants.
 - The escrow init parameter shape.
 - The deploy script (`scripts/deploy.sh`) and the verifier (`scripts/verify_deployment.sh`).
 
@@ -229,8 +229,60 @@ Mainnet rollback is the highest-stakes procedure. It **must** be coordinated by 
 
 ---
 
+## Backend configuration matrix
+
+The backend validates its entire environment at startup in `backend/config.py`
+(`load_config()`). Any invalid or incomplete configuration causes the process to
+exit **nonzero** with an itemized report — the server refuses to boot rather
+than silently falling back to testnet defaults. No `os.environ.get` defaults
+exist outside that module.
+
+The matrix below is the single source of truth for the backend environment
+variables. It is checked one-to-one against `backend/config.py` by
+`backend/tests/test_config.py` (every key, default, and allowed value in this
+table must match the module's `ENV_MATRIX`).
+
+### Environment selection
+
+| Key | Required | Default | Allowed values | Failure mode |
+|-----|----------|---------|----------------|--------------|
+| `APP_ENV` | No | `local` | `local`, `testnet`, `mainnet` | Unknown value → exit 2 with `APP_ENV: must be one of local, testnet, mainnet` |
+
+### Per-environment keys
+
+| Key | `local` | `testnet` | `mainnet` (future) | Failure mode |
+|-----|---------|-----------|--------------------|--------------|
+| `STELLAR_NETWORK` | `local` (default) | `testnet` (required) | `mainnet` (required) | Missing/mismatched → exit 2 |
+| `SOROBAN_RPC_URL` | `http://localhost:8000/soroban/rpc` (default) | `https://soroban-testnet.stellar.org` (required) | `https://soroban-mainnet.stellar.org` (required) | Missing, non-`http(s)` URL, or host not matching the environment → exit 2 |
+| `NETWORK_PASSPHRASE` | `Standalone Network ; February 2017` (default) | `Test SDF Network ; September 2015` (required) | `Public Global Stellar Network ; September 2015` (required) | Missing or inconsistent with `SOROBAN_RPC_URL`/`STELLAR_NETWORK` → exit 2 |
+| `CORS_ORIGINS` | `http://localhost:5173` (default) | comma-separated origins (required) | comma-separated origins (required) | Empty, `*` in `mainnet`, or malformed origin → exit 2 |
+| `CONTRACT_ID` | optional (default `""`) | required, `C[A-Z2-7]{55}` | required, `C[A-Z2-7]{55}` | Missing or shape mismatch → exit 2 |
+| `ESCROW_CONTRACT_ID` | optional | required, `C[A-Z2-7]{55}` | required, `C[A-Z2-7]{55}` | Missing or shape mismatch → exit 2 |
+| `BACKUP_DIR` | `./backups` (default) | required (absolute path) | required (absolute path) | Missing or not writable → exit 2 |
+| `LOG_LEVEL` | `INFO` (default) | `INFO` (default) | `INFO` (default) | Not one of `DEBUG`, `INFO`, `WARNING`, `ERROR` → exit 2 |
+
+### Cross-field consistency rules
+
+| Rule | Environments | Failure mode |
+|------|--------------|--------------|
+| `NETWORK_PASSPHRASE` must match the passphrase implied by `STELLAR_NETWORK` / `SOROBAN_RPC_URL` | all | exit 2, itemized under `NETWORK_PASSPHRASE` |
+| `CORS_ORIGINS` must not contain `*` | `mainnet` | exit 2, itemized under `CORS_ORIGINS` |
+| `CONTRACT_ID` and `ESCROW_CONTRACT_ID` must be distinct when both set | all | exit 2, itemized under `ESCROW_CONTRACT_ID` |
+| `BACKUP_DIR` must be an absolute path | `testnet`, `mainnet` | exit 2, itemized under `BACKUP_DIR` |
+
+### Exit behaviour
+
+On any validation failure the process prints one line per offending key
+(`KEY: <reason>`) to stderr and exits with status **2**. On success it logs the
+resolved environment and the effective (non-secret) values at `INFO` level.
+
+---
+
 ## Cross-references
 
+- [`backend/config.py`](../backend/config.py) — fail-fast configuration module (source of truth for the matrix above)
+- [`backend/tests/test_config.py`](../backend/tests/test_config.py) — validation rules and per-environment matrix tests
+- [`scripts/.env.example`](../scripts/.env.example) — example backend environment file
 - [`scripts/deploy.sh`](../scripts/deploy.sh) — environment-aware deployer
 - [`scripts/verify_deployment.sh`](../scripts/verify_deployment.sh) — post-deployment verifier (CI-friendly exit codes)
 - [`scripts/check_wasm_size.py`](../scripts/check_wasm_size.py) — artifact size gate
@@ -241,3 +293,21 @@ Mainnet rollback is the highest-stakes procedure. It **must** be coordinated by 
 - [`docs/adr/ADR-009`](adr/ADR-009-per-investor-persistent-storage.md) — v5 → v6 redeploy pattern (Option B above)
 - [`docs/adr/ADR-008`](adr/ADR-008-backup-restore-rejection.md) — why on-chain restore is rejected
 - [Stellar Soroban CLI docs](https://developers.stellar.org/docs/tools/soroban-cli/stellar-cli) — CLI reference
+
+---
+
+## Backend HTTP lifecycle
+
+The Python backend uses bounded threaded request handling. Operators should
+configure `KARIS_HTTP_WORKERS` and `KARIS_HTTP_QUEUE_DEPTH` for the process
+capacity rather than relying on the socket backlog. `KARIS_REQUEST_DEADLINE_SECONDS`
+sets the default deadline for RPC calls; RPC implementations used for ingestion
+should be atomic or cancellable so that a timed-out request cannot commit a
+partial ingestion state.
+
+`/api/health` is the liveness endpoint. `/api/ready` (also `/api/readiness`) is
+readiness and returns 503 while the process is draining. Orchestrators should
+stop routing traffic when readiness fails and should allow in-flight requests
+to drain on SIGTERM. The process persists its cursor store after request threads
+have drained. Configure the store location with `KARIS_CURSOR_STORE` and CORS
+origins with `KARIS_CORS_ALLOWED_ORIGINS` (comma-separated, or `*`).

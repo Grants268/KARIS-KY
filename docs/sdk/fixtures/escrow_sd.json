@@ -1,0 +1,13 @@
+{
+  "topics": [
+    "escrow_settled",
+    "escrow_sd",
+    "INV001"
+  ],
+  "data": {
+    "funded_amount": "10000000000",
+    "yield_bps": 500,
+    "maturity": 1714184400,
+    "settled_at_ledger_timestamp": 1714200000
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "topics": [
+    "attestation_digest_revoked",
+    "att_rev"
+  ],
+  "data": {
+    "invoice_id": "INV001",
+    "index": 1
+  }
+}

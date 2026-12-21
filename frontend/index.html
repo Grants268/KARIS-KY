@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8000; object-src 'none'; base-uri 'self'" />
     <title>karis-ky Split View</title>
     <style>
       :root {
@@ -26,18 +27,108 @@
         box-shadow: 0 20px 45px rgba(0,0,0,0.3);
       }
       h1 { margin-top: 0; }
-      .pill { display: inline-block; padding: 0.35rem 0.75rem; border-radius: 999px; background: #1aa981; color: white; font-size: 0.9rem; }
+      .pill { display: inline-block; padding: 0.35rem 0.75rem; border-radius: 999px; background: #1aa981; color: #07111f; font-size: 0.9rem; }
       #status { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); }
+      #escrow-dashboard { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); }
+      #escrow-dashboard dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }
+      #escrow-dashboard dt { opacity: 0.75; }
+      #escrow-dashboard dd { margin: 0; }
+      #funding-progress { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); }
+      #funding-progress progress { width: 100%; height: 0.9rem; }
+      #claim-controls { margin-top: 1rem; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+      #claim-button { padding: 0.6rem 1.1rem; border-radius: 10px; border: 1px solid #1aa981; background: #1aa981; color: #07111f; font-weight: 600; cursor: pointer; }
+      #claim-button:disabled { opacity: 0.5; cursor: not-allowed; }
+      #claim-result { margin-top: 0.75rem; }
+      #freeze-status { margin-top: 1rem; }
+=======
+      .freeze-alert, .freeze-clear { padding: 1rem; border-radius: 12px; }
+      .freeze-alert p { margin-bottom: 0; }
+      .legal-hold { background: rgba(190, 48, 48, 0.24); border: 1px solid #e66c6c; }
+      .dispute-pause { background: rgba(184, 119, 23, 0.24); border: 1px solid #e6b45c; }
+      .freeze-clear { background: rgba(26, 169, 129, 0.16); }
       code { background: rgba(255,255,255,0.08); padding: 0.2rem 0.4rem; border-radius: 4px; }
+      .skip-link {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        padding: 0.5rem 1rem;
+        background: #1aa981;
+        color: #07111f;
+        border-radius: 0 0 8px 0;
+        z-index: 100;
+      }
+      .skip-link:focus { left: 0; }
+      .view-nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin: 1rem 0; }
+      .view-nav a { color: #9fe8d2; }
+      .view-nav a:focus-visible,
+      button:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 3px solid #9fe8d2;
+        outline-offset: 2px;
+      }
+      .view-zone { margin-top: 1.5rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.04); }
+      .view-zone[hidden] { display: none; }
+      .state-region { margin-top: 0.75rem; }
+      .state-loading, .state-error, .state-empty, .state-success { padding: 0.75rem; border-radius: 10px; }
+      .state-loading { background: rgba(255,255,255,0.06); }
+      .state-error { background: rgba(190, 48, 48, 0.24); border: 1px solid #e66c6c; }
+      .state-empty { background: rgba(255,255,255,0.06); border: 1px dashed rgba(255,255,255,0.3); }
+      .state-success { background: rgba(26, 169, 129, 0.16); }
+      .boundary-fallback { padding: 0.75rem; border-radius: 10px; background: rgba(190, 48, 48, 0.24); border: 1px solid #e66c6c; }
+      .retry-button { margin-top: 0.5rem; padding: 0.4rem 0.9rem; border-radius: 8px; border: 1px solid #9fe8d2; background: transparent; color: #f5f7fb; cursor: pointer; }
+      .staleness-indicator { font-size: 0.85rem; opacity: 0.85; }
     </style>
   </head>
   <body>
-    <main class="card">
-      <span class="pill">karis-ky frontend</span>
-      <h1>karis-ky frontend connected to backend</h1>
-      <p>This page is served from the frontend layer while the contract intelligence lives in a separate backend API.</p>
-      <div id="status">Loading backend status…</div>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" class="card" tabindex="-1">
+      <header>
+        <span class="pill">karis-ky frontend</span>
+        <h1>karis-ky frontend connected to backend</h1>
+        <p>This page is served from the frontend layer while the contract intelligence lives in a separate backend API.</p>
+      </header>
+      <div id="status" role="status" aria-live="polite" aria-atomic="true">Loading backend status…</div>
+      <div id="freeze-status" role="status" aria-live="polite" aria-atomic="true"></div>
+      <nav class="view-nav" aria-label="Primary views">
+        <ul>
+          <li><a href="#view-dashboard" data-view-link="dashboard">Dashboard</a></li>
+          <li><a href="#view-claim" data-view-link="claim">Claim</a></li>
+          <li><a href="#view-delegate" data-view-link="delegate">Delegate</a></li>
+          <li><a href="#view-reinvest" data-view-link="reinvest">Reinvest</a></li>
+          <li><a href="#view-funding-progress" data-view-link="funding-progress">Funding progress</a></li>
+        </ul>
+      </nav>
+      <section id="view-dashboard" class="view-zone" data-view="dashboard" aria-labelledby="view-dashboard-heading">
+        <h2 id="view-dashboard-heading">Dashboard</h2>
+        <div id="boundary-dashboard" data-error-boundary="dashboard">
+          <div id="state-dashboard" class="state-region" data-state-region="dashboard" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </section>
+      <section id="view-claim" class="view-zone" data-view="claim" aria-labelledby="view-claim-heading" hidden>
+        <h2 id="view-claim-heading">Claim</h2>
+        <div id="boundary-claim" data-error-boundary="claim">
+          <div id="state-claim" class="state-region" data-state-region="claim" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </section>
+      <section id="view-delegate" class="view-zone" data-view="delegate" aria-labelledby="view-delegate-heading" hidden>
+        <h2 id="view-delegate-heading">Delegate</h2>
+        <div id="boundary-delegate" data-error-boundary="delegate">
+          <div id="state-delegate" class="state-region" data-state-region="delegate" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </section>
+      <section id="view-reinvest" class="view-zone" data-view="reinvest" aria-labelledby="view-reinvest-heading" hidden>
+        <h2 id="view-reinvest-heading">Reinvest</h2>
+        <div id="boundary-reinvest" data-error-boundary="reinvest">
+          <div id="state-reinvest" class="state-region" data-state-region="reinvest" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </section>
+      <section id="view-funding-progress" class="view-zone" data-view="funding-progress" aria-labelledby="view-funding-progress-heading" hidden>
+        <h2 id="view-funding-progress-heading">Funding progress</h2>
+        <div id="boundary-funding-progress" data-error-boundary="funding-progress">
+          <div id="state-funding-progress" class="state-region" data-state-region="funding-progress" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </section>
     </main>
-    <script src="./app.js"></script>
+    <script type="module" src="./app.js"></script>
   </body>
 </html>

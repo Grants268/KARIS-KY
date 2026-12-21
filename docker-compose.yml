@@ -1,0 +1,159 @@
+services:
+  # ---------------------------------------------------------------------------
+  # 1. Local Soroban / Stellar chain
+  #    Bootstrapped first: the backend and the deploy step both need a live RPC.
+  # ---------------------------------------------------------------------------
+  chain:
+    image: stellar/quickstart:latest
+    container_name: soroban-chain
+    command:
+      - --local
+      - --enable-soroban-rpc
+    environment:
+      NETWORK: local
+    ports:
+      - "${STELLAR_RPC_PORT:-8000}:8000"
+    volumes:
+      - chain-data:/opt/stellar
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS -X POST -H 'Content-Type: application/json'
+          -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}'
+          http://localhost:8000/soroban/rpc >/dev/null || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - stack
+
+  # ---------------------------------------------------------------------------
+  # 2. Contract deploy / bootstrap (one-shot)
+  #    Runs after the chain is healthy, deploys the contract and writes the
+  #    resulting contract id into a shared volume consumed by the backend.
+  # ---------------------------------------------------------------------------
+  deploy:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: deploy
+      args:
+        PYTHON_VERSION: "${PYTHON_VERSION:-3.12}"
+        NODE_VERSION: "${NODE_VERSION:-20}"
+    container_name: soroban-deploy
+    depends_on:
+      chain:
+        condition: service_healthy
+    environment:
+      STELLAR_NETWORK: local
+      STELLAR_RPC_URL: http://chain:8000/soroban/rpc
+      STELLAR_NETWORK_PASSPHRASE: "${STELLAR_NETWORK_PASSPHRASE:-Standalone Network ; February 2017}"
+      STELLAR_SECRET_KEY: "${STELLAR_SECRET_KEY:-}"
+      CONTRACT_ID_FILE: /shared/contract_id
+    volumes:
+      - shared:/shared
+    entrypoint: ["/app/scripts/deploy-contract.sh"]
+    restart: "no"
+    networks:
+      - stack
+
+  # ---------------------------------------------------------------------------
+  # 3. Backend API
+  #    Starts after the deploy job has produced a contract id.
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: runtime
+      args:
+        PYTHON_VERSION: "${PYTHON_VERSION:-3.12}"
+        NODE_VERSION: "${NODE_VERSION:-20}"
+        BUILD_REVISION: "${BUILD_REVISION:-local}"
+        BUILD_CREATED: "${BUILD_CREATED:-}"
+    container_name: backend
+    depends_on:
+      chain:
+        condition: service_healthy
+      deploy:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: "${APP_ENV:-development}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      HOST: 0.0.0.0
+      PORT: "${BACKEND_PORT:-8080}"
+      DATABASE_URL: "${DATABASE_URL:-sqlite:////data/app.db}"
+      STELLAR_NETWORK: local
+      STELLAR_RPC_URL: http://chain:8000/soroban/rpc
+      STELLAR_NETWORK_PASSPHRASE: "${STELLAR_NETWORK_PASSPHRASE:-Standalone Network ; February 2017}"
+      STELLAR_SECRET_KEY: "${STELLAR_SECRET_KEY:-}"
+      CONTRACT_ID_FILE: /shared/contract_id
+      CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost:3000}"
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    volumes:
+      - shared:/shared
+      - backend-data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS "http://localhost:8080/health/ready" >/dev/null || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - stack
+
+  # ---------------------------------------------------------------------------
+  # 4. Frontend static build served by nginx (non-root)
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NODE_VERSION: "${NODE_VERSION:-20}"
+        NGINX_VERSION: "${NGINX_VERSION:-1.27}"
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost:8080}"
+        VITE_STELLAR_RPC_URL: "${VITE_STELLAR_RPC_URL:-http://localhost:8000/soroban/rpc}"
+        VITE_CONTRACT_ID: "${VITE_CONTRACT_ID:-}"
+        BUILD_REVISION: "${BUILD_REVISION:-local}"
+        BUILD_CREATED: "${BUILD_CREATED:-}"
+    container_name: frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_UPSTREAM: http://backend:8080
+    ports:
+      - "${FRONTEND_PORT:-3000}:8080"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null http://localhost:8080/healthz || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - stack
+
+volumes:
+  chain-data:
+  shared:
+  backend-data:
+
+networks:
+  stack:
+    driver: bridge
+</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>

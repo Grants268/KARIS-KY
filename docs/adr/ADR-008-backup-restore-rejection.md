@@ -133,7 +133,18 @@ auth.
 - Named output files with ledger sequence and UTC timestamp embedded in the filename.
 - A restore-readiness check that validates the snapshot is internally consistent (status matches
   distributed principal, etc.) — useful before an upgrade, not as a rollback mechanism.
+- An **incremental capture mode** keyed by a ledger/version watermark, so only keys changed since
+  the last capture are written; each run emits a manifest listing every artifact, its SHA-256
+  checksum, the schema version, and the capture range (ledger/version watermark).
+- **Manifest verification before restore:** the restore path re-hashes every artifact and refuses
+  to proceed on any checksum, schema-version, or capture-range mismatch (including tampered
+  manifests).
+- A rehearsed **restore drill** documented in `docs/RESTORE_DRILL.md` with the exact commands and
+  recorded run artifacts (timestamps, checksums), plus a weekly CI job that exercises backup and
+  restore end to end against a freshly deployed contract, including a tampered-manifest negative
+  case.
 - No contract auth required; no on-chain storage consumed.
+=======
 
 **Retention policy:** snapshots are plain files. Operators manage retention via standard filesystem
 or object-storage lifecycle rules (e.g. keep last 10, or keep 30 days). The script does not

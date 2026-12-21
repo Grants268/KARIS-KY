@@ -60,6 +60,7 @@ fn typed_error_codes_cover_init_and_state_guards() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     let investor = Address::generate(&env);
@@ -99,6 +100,7 @@ fn typed_error_codes_cover_allowlist_attestation_and_dust_guards() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.set_allowlist_active(&true);
@@ -112,7 +114,7 @@ fn typed_error_codes_cover_allowlist_attestation_and_dust_guards() {
     client.bind_primary_attestation_hash(&digest);
     assert_contract_error(
         client.try_bind_primary_attestation_hash(&digest),
-        EscrowError::PrimaryAttestationAlreadyBound,
+        EscrowError::AttestationHashAlreadyBound,
     );
 
     assert_contract_error(
@@ -159,6 +161,7 @@ fn escrow_error_discriminants_match_canonical_table() {
         (EscrowError::SweepExceedsLiabilityFloor, 42),
         (EscrowError::PrimaryAttestationAlreadyBound, 50),
         (EscrowError::AttestationAppendLogCapacityReached, 51),
+        (EscrowError::AttestationHashAlreadyBound, 53),
         (EscrowError::CollateralAmountNotPositive, 60),
         (EscrowError::CollateralAssetEmpty, 61),
         (EscrowError::CollateralTimestampBackwards, 62),
@@ -216,8 +219,9 @@ fn escrow_error_discriminants_match_canonical_table() {
         (EscrowError::ConcentrationLimitExceeded, 166),
         (EscrowError::ConcentrationInvalidRange, 167),
         (EscrowError::LegalHoldReasonTooLong, 168),
+        (EscrowError::LegalHoldBlocksMutation, 217),
     ];
-    assert_eq!(TABLE.len(), 88);
+    assert_eq!(TABLE.len(), 89);
     for (variant, code) in TABLE {
         assert_eq!(*variant as u32, *code, "discriminant drift for code {code}");
     }
@@ -313,6 +317,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &None,
         &None,
         &None,
+        &None,
     );
     treasury_client.cancel_funding();
     env.as_contract(&treasury_client.address, || {
@@ -335,6 +340,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -373,6 +379,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &None,
         &None,
         &None,
+        &None,
     );
     token.stellar.mint(&floor_client.address, &fund_amount);
     floor_client.fund(&sweep_investor, &fund_amount);
@@ -394,6 +401,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -431,6 +439,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -485,6 +494,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &None,
         &None,
         &None,
+        &None,
     );
     assert_contract_error(
         admin_client.try_update_funding_target(&0),
@@ -515,15 +525,13 @@ fn typed_error_codes_cover_range_boundaries() {
         &None,
         &None,
         &None,
+        &None,
     );
     assert_contract_error(
         migrate_client.try_migrate(&(SCHEMA_VERSION - 1)),
         EscrowError::MigrationVersionMismatch,
     );
-    assert_contract_error(
-        migrate_client.try_migrate(&SCHEMA_VERSION),
-        EscrowError::AlreadyCurrentSchemaVersion,
-    );
+    assert_eq!(migrate_client.migrate(&SCHEMA_VERSION), SCHEMA_VERSION);
     env.as_contract(&migrate_client.address, || {
         env.storage().instance().set(&DataKey::Version, &0u32);
     });
@@ -541,6 +549,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -575,6 +584,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &None,
         &None,
         &None,
+        &None,
     );
     settle_client.set_legal_hold(&true);
     assert_contract_error(
@@ -599,6 +609,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -640,6 +651,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &None,
         &None,
         &None,
+        &None,
     );
     lh_client.set_legal_hold(&true);
     assert_contract_error(
@@ -664,6 +676,7 @@ fn typed_error_codes_cover_range_boundaries() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -742,6 +755,7 @@ fn typed_error_codes_cover_legal_hold_clear_delay_overflow() {
         &None,
         &None,
         &None,
+        &None,
     );
     client.set_legal_hold(&true);
     assert_contract_error(
@@ -767,6 +781,7 @@ fn test_migrate_wrong_version() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -808,12 +823,11 @@ fn test_migrate_already_current() {
         &None,
         &None,
         &None,
+        &None,
     );
 
-    assert_contract_error(
-        client.try_migrate(&SCHEMA_VERSION),
-        EscrowError::AlreadyCurrentSchemaVersion,
-    );
+    assert_eq!(client.migrate(&SCHEMA_VERSION), SCHEMA_VERSION);
+    assert_eq!(client.get_version_history().len(), 2);
 }
 
 #[test]
@@ -833,6 +847,7 @@ fn test_migrate_no_path() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -867,6 +882,7 @@ fn test_admin_handover_and_maturity_updates() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -917,6 +933,7 @@ fn test_update_maturity_not_open() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     let investor = Address::generate(&env);
@@ -950,6 +967,7 @@ fn test_transfer_admin_same_admin() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.propose_admin(&admin);
@@ -973,6 +991,7 @@ fn test_fund_during_legal_hold() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1014,6 +1033,7 @@ fn test_fund_below_floor() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     let investor = Address::generate(&env);
@@ -1038,6 +1058,7 @@ fn test_claim_not_settled() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1071,6 +1092,7 @@ fn test_claim_lock_not_expired() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1116,12 +1138,13 @@ fn test_all_getters() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     assert_eq!(client.get_funding_token(), funding_token);
     assert_eq!(client.get_treasury(), treasury);
     assert_eq!(client.get_registry_ref(), Some(registry));
-    assert_eq!(client.get_version(), 7);
+    assert_eq!(client.get_version(), SCHEMA_VERSION);
     assert!(!client.get_legal_hold());
     assert_eq!(client.get_min_contribution_floor(), 10);
     assert_eq!(client.get_max_unique_investors_cap(), Some(5));
@@ -1147,6 +1170,7 @@ fn test_attestations_happy_path() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1197,6 +1221,7 @@ fn test_bind_primary_attestation_twice() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     let hash = soroban_sdk::Bytes::from_array(&env, &[1u8; 32]);
@@ -1224,6 +1249,7 @@ fn test_unique_investors_cap() {
         &None,
         &None,
         &Some(2),
+        &None,
         &None,
         &None,
         &None,
@@ -1262,6 +1288,7 @@ fn test_unique_investors_cap_exceeded() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.fund(&Address::generate(&env), &10);
@@ -1286,6 +1313,7 @@ fn test_sweep_terminal_dust_happy_path() {
         &token.id,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1325,6 +1353,7 @@ fn test_sweep_terminal_dust_handles_one_unit_balance() {
         &token.id,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1373,6 +1402,7 @@ fn test_sweep_terminal_dust_handles_sub_cap_balance() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.fund(&Address::generate(&env), &100);
@@ -1404,6 +1434,7 @@ fn test_bump_ttl_covers_persistent_investor_keys() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1518,6 +1549,7 @@ fn test_sweep_not_terminal() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     assert_contract_error(
@@ -1544,6 +1576,7 @@ fn test_sweep_no_balance() {
         &token.id,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1597,6 +1630,7 @@ fn test_withdraw_happy_path() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.fund(&Address::generate(&env), &100);
@@ -1634,6 +1668,7 @@ fn test_settle_too_early() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.fund(&Address::generate(&env), &100);
@@ -1656,6 +1691,7 @@ fn test_update_funding_target_happy_path() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1695,6 +1731,7 @@ fn test_update_funding_target_too_low() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.fund(&Address::generate(&env), &50);
@@ -1717,6 +1754,7 @@ fn test_sme_collateral_commitment() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1769,6 +1807,7 @@ fn test_sme_collateral_empty_asset_rejected() {
         &None,
         &None,
         &None,
+        &None,
     );
     let empty_asset = soroban_sdk::Symbol::new(&env, "");
     client.record_sme_collateral_commitment(
@@ -1795,6 +1834,7 @@ fn test_sme_collateral_stale_timestamp_rejected() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1838,6 +1878,7 @@ fn test_sme_collateral_replacement_preserves_prior_amount() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1898,6 +1939,7 @@ fn test_clear_legal_hold_convenience() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.set_legal_hold(&true, &String::from_str(&env, "compliance"));
@@ -1922,6 +1964,7 @@ fn test_claim_not_before_getter() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -1973,6 +2016,7 @@ fn test_init_with_tiers() {
         &None,
         &None,
         &None,
+        &None,
     );
     assert_eq!(client.get_escrow().yield_bps, 100); // Default yield
 }
@@ -1994,6 +2038,7 @@ fn test_sweep_too_much() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2036,6 +2081,7 @@ fn test_withdraw_not_funded() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.withdraw();
@@ -2066,6 +2112,7 @@ fn test_settle_not_funded() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.settle();
@@ -2087,6 +2134,7 @@ fn test_fund_with_zero_commitment() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2127,6 +2175,7 @@ fn test_update_target_invalid() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     client.update_funding_target(&0);
@@ -2149,6 +2198,7 @@ fn test_init_yield_out_of_range() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2185,6 +2235,7 @@ fn test_init_min_contribution_zero() {
         &None,
         &None,
         &None,
+        &None,
     );
 }
 
@@ -2215,6 +2266,7 @@ fn test_init_tiers_unsorted() {
         &None,
         &treasury,
         &Some(tiers),
+        &None,
         &None,
         &None,
         &None,
@@ -2259,6 +2311,7 @@ fn test_init_tiers_not_increasing_yield() {
         &None,
         &None,
         &None,
+        &None,
     );
 }
 
@@ -2292,6 +2345,7 @@ fn test_init_tiers_lower_than_base() {
         &None,
         &None,
         &None,
+        &None,
     );
 }
 
@@ -2311,6 +2365,7 @@ fn test_get_yield_bps_empty_tiers_branch() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2364,6 +2419,7 @@ fn test_init_tier_yield_out_of_range() {
         &None,
         &None,
         &None,
+        &None,
     );
 }
 
@@ -2392,6 +2448,7 @@ fn test_get_escrow_summary_happy_path() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2440,7 +2497,7 @@ fn test_get_escrow_summary_happy_path() {
     assert_eq!(summary.funding_close_snapshot, EscrowCloseSnapshot::None);
     assert_eq!(summary.unique_funder_count, 0);
     assert!(!summary.is_allowlist_active);
-    assert_eq!(summary.schema_version, 7);
+    assert_eq!(summary.schema_version, SCHEMA_VERSION);
     assert_eq!(
         summary.sme_collateral_commitment,
         CollateralCommitmentSnapshot::None
@@ -2466,6 +2523,7 @@ fn test_get_escrow_summary_after_state_changes() {
         &funding_token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2569,6 +2627,7 @@ fn test_get_escrow_summary_with_collateral_and_attestations() {
         &None,
         &None,
         &None,
+        &None,
     );
 
     // Record SME collateral
@@ -2650,6 +2709,7 @@ fn test_record_sme_collateral_commitment_semantics() {
         &token.id,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2784,6 +2844,7 @@ fn init_settleable_test(
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -2939,6 +3000,7 @@ fn test_settle_event_timestamp_matches_ledger_time() {
         &None,
         &None,
         &None,
+        &None,
     );
     fund_to_target_stl(&env, &client);
 
@@ -2970,6 +3032,7 @@ fn test_settle_event_timestamp_with_maturity() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -3010,6 +3073,7 @@ fn test_settle_event_emitted_at_current_ledger_time() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,
@@ -3063,5 +3127,273 @@ fn test_is_settleable_after_partial_settle_with_maturity() {
     assert!(
         !client.is_settleable(),
         "settled escrow must not be settleable"
+    );
+}
+
+// ============================================================================
+// Version History Audit Trail Tests (Issue #1 — getter coverage)
+// ============================================================================
+
+/// Test: Fresh instance returns exactly one version history entry
+///
+/// Verifies that after initialization, `get_version_history()` returns
+/// a single (version, timestamp) tuple with the schema version and a valid
+/// ledger timestamp. This validates the audit trail of schema versions.
+#[test]
+fn test_get_version_history_fresh_instance_has_single_entry() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let (token, treasury) = free_addresses(&env);
+
+    // Initialize escrow
+    let ledger_ts_before = env.ledger().timestamp();
+    
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "FRESH_INSTANCE"),
+        &sme,
+        &100_000i128,
+        &800i64,
+        &0u64,
+        &token,
+        &None,
+        &treasury,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    let ledger_ts_after = env.ledger().timestamp();
+
+    // Query version history
+    let history = client.get_version_history();
+
+    // Assert: exactly one entry (init writes one entry)
+    assert_eq!(
+        history.len(),
+        1,
+        "Fresh instance should have exactly 1 version history entry"
+    );
+
+    // Assert: entry contains SCHEMA_VERSION
+    let (version, timestamp) = history[0];
+    assert_eq!(
+        version, SCHEMA_VERSION,
+        "First history entry version should match SCHEMA_VERSION ({})",
+        SCHEMA_VERSION
+    );
+
+    // Assert: timestamp is from ledger during init window
+    assert!(
+        timestamp >= ledger_ts_before && timestamp <= ledger_ts_after,
+        "History timestamp {} should be between init window [{}, {}]",
+        timestamp,
+        ledger_ts_before,
+        ledger_ts_after
+    );
+}
+
+/// Test: Uninitialized escrow returns empty version history
+///
+/// Verifies that calling `get_version_history()` on an uninitialized
+/// escrow returns an empty vector (default behavior).
+#[test]
+fn test_get_version_history_not_yet_initialized() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _admin, _sme) = setup(&env);
+    // Note: setup() creates the client but does NOT call init()
+
+    // Query version history without initializing
+    let history = client.get_version_history();
+
+    // Assert: empty vector (no versions recorded yet)
+    assert_eq!(
+        history.len(),
+        0,
+        "Uninitialized escrow should have empty version history"
+    );
+}
+
+/// Test: Multiple reads of version history are consistent
+///
+/// Verifies that calling `get_version_history()` multiple times
+/// on the same instance returns identical data (immutable reads).
+#[test]
+fn test_get_version_history_multiple_reads_consistent() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let (token, treasury) = free_addresses(&env);
+
+    // Initialize escrow
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "CONSISTENT_READS"),
+        &sme,
+        &100_000i128,
+        &800i64,
+        &0u64,
+        &token,
+        &None,
+        &treasury,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Read version history three times
+    let history_1 = client.get_version_history();
+    let history_2 = client.get_version_history();
+    let history_3 = client.get_version_history();
+
+    // Assert: all three reads are identical
+    assert_eq!(
+        history_1.len(),
+        history_2.len(),
+        "Multiple reads should return same length"
+    );
+    assert_eq!(
+        history_1.len(),
+        history_3.len(),
+        "Multiple reads should return same length"
+    );
+
+    if history_1.len() > 0 {
+        assert_eq!(
+            history_1[0], history_2[0],
+            "First entry should be identical across reads"
+        );
+        assert_eq!(
+            history_1[0], history_3[0],
+            "First entry should be identical across reads"
+        );
+    }
+}
+
+/// Test: Version history is included in exported snapshot
+///
+/// Verifies that when exporting an escrow snapshot via
+/// `export_escrow_snapshot()`, the `version_history` field matches
+/// what `get_version_history()` returns.
+#[test]
+fn test_get_version_history_export_snapshot_includes_history() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let (token, treasury) = free_addresses(&env);
+
+    // Initialize escrow
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "SNAPSHOT_WITH_HISTORY"),
+        &sme,
+        &100_000i128,
+        &800i64,
+        &0u64,
+        &token,
+        &None,
+        &treasury,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Get version history directly
+    let direct_history = client.get_version_history();
+
+    // Export snapshot and check version_history field
+    let snapshot = client.export_escrow_snapshot();
+    let snapshot_history = snapshot.version_history;
+
+    // Assert: snapshot history matches direct query
+    assert_eq!(
+        direct_history.len(),
+        snapshot_history.len(),
+        "Snapshot history length should match direct query"
+    );
+
+    if direct_history.len() > 0 {
+        for i in 0..direct_history.len() {
+            assert_eq!(
+                direct_history[i], snapshot_history[i],
+                "History entry {} should match between snapshot and direct query",
+                i
+            );
+        }
+    }
+}
+
+/// Test: Version history timestamp is valid
+///
+/// Verifies that the timestamp in the version history entry is
+/// a valid positive ledger timestamp (not zero or garbage).
+#[test]
+fn test_get_version_history_timestamp_is_valid() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let (token, treasury) = free_addresses(&env);
+
+    // Initialize with a known non-zero ledger time
+    env.ledger().with_mut(|li| li.timestamp = 1_000_000_000);
+
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "VALID_TIMESTAMP"),
+        &sme,
+        &100_000i128,
+        &800i64,
+        &0u64,
+        &token,
+        &None,
+        &treasury,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Query version history
+    let history = client.get_version_history();
+
+    // Assert: at least one entry and timestamp is non-zero
+    assert!(history.len() > 0, "Should have at least one history entry");
+    
+    let (_version, timestamp) = history[0];
+    assert!(
+        timestamp > 0,
+        "Timestamp should be positive; got {}",
+        timestamp
+    );
+    assert!(
+        timestamp >= 1_000_000_000,
+        "Timestamp should reflect ledger time; got {} vs expected ~1_000_000_000",
+        timestamp
     );
 }

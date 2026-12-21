@@ -1,0 +1,11 @@
+{
+  "topics": [
+    "collateral_recorded_evt",
+    "coll_rec"
+  ],
+  "data": {
+    "invoice_id": "INV001",
+    "amount": "50000000000",
+    "prior_amount": "0"
+  }
+}

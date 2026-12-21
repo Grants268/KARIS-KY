@@ -1,0 +1,23 @@
+{
+  "topics": [
+    "escrow_initialized",
+    "escrow_ii"
+  ],
+  "data": {
+    "escrow": {
+      "invoice_id": "INV001",
+      "admin": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "sme_address": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "amount": "10000000000",
+      "funding_target": "10000000000",
+      "funded_amount": "0",
+      "yield_bps": 500,
+      "maturity": 1714184400,
+      "status": 0
+    },
+    "funding_token": "CTOKEN47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFL",
+    "treasury": "GTREAS47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFL",
+    "registry": "GREG0047IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFL",
+    "has_maturity_lock": true
+  }
+}

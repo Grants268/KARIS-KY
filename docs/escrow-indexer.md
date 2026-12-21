@@ -48,12 +48,62 @@ See also: `docs/EVENT_SCHEMA.md`.
 
 - Filter by `contractId` = escrow contract id.
 - Filter by topics where `topic[0]` is the event symbol above.
-- Persist `(ledger, txHash, eventIndex)` as your idempotency cursor.
+- Use `(ledger, txHash, eventIndex)` as the event idempotency key. Keep the
+  last fully scanned ledger as a separate durable cursor.
 
 ### Horizon/websocket note
 
 If your stack uses Horizon streams/websocket wrappers, map them to Soroban contract event sources
 for the same `contractId` and enforce the same idempotency key `(ledger, txHash, eventIndex)`.
+
+### Durable resume and gap backfill
+
+The backend indexing core is `backend/indexer.py` (`DurableIndexer`). The worker
+must use a persistent SQLite database path and a single writer per indexer
+database. Do not place the database on ephemeral storage or reset it on restart.
+The configured `start_ledger` is used only when creating a new database; a
+restarted worker resumes from the ledger stored in that database.
+This repository does not yet include a concrete Soroban event worker; the
+deployment RPC adapter must call `sync_once` and provide the projection callback.
+
+The RPC adapter supplies:
+
+1. The latest chainhead ledger.
+2. Inclusive ledger ranges available from the live event provider.
+3. Inclusive ledger ranges available from the historical/backfill provider
+   (`backfill=True`).
+4. Events for a requested inclusive range, including an empty list when a
+   covered ledger contains no matching contract event.
+
+The worker checks range coverage from `cursor + 1` through the chainhead.
+Out-of-order and overlapping ranges are normalized; missing ranges trigger
+backfill mode and structured start/progress/completion logs. If backfill still
+leaves a gap, the worker raises `LedgerGapError`, keeps backfill mode visible,
+and does not advance the cursor. Restore RPC history availability and retry;
+never skip the missing ledgers by manually editing the cursor.
+
+For each batch, event idempotency records, projection writes performed through
+the supplied SQLite transaction, and the cursor advance commit together. A
+crash before commit rolls back the batch; a crash after commit safely replays
+because the idempotency key is unique. Projection callbacks must not perform
+external side effects directly; use a transactional outbox for those.
+
+### Cursor and backfill metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `karis_indexer_cursor_ledger` | gauge | — | Last ledger atomically committed with event projections. |
+| `karis_indexer_chainhead_ledger` | gauge | — | Latest ledger returned by the RPC adapter. |
+| `karis_indexer_cursor_lag_ledgers` | gauge | — | `chainhead_ledger - cursor_ledger`; primary paging signal. |
+| `karis_indexer_backfill_mode` | gauge | — | `1` while gaps are being recovered or remain unresolved; otherwise `0`. |
+| `karis_indexer_backfill_progress_ledger` | gauge | — | Highest ledger confirmed in the current backfill attempt. |
+| `karis_indexer_backfill_runs_total` | counter | `outcome` | Backfill runs started, completed, or failed. |
+| `karis_indexer_backfill_events_total` | counter | `outcome` | Events applied or deduplicated during backfill. |
+| `karis_indexer_ingestion_events_total` | counter | `outcome` | Events applied or dropped as duplicates. |
+| `karis_indexer_dedupe_drops_total` | counter | — | Re-delivered events skipped by the idempotency key. |
+
+These are exported by `GET /metrics`. Keep labels bounded; never add a ledger,
+transaction hash, or account identifier as a metric label.
 
 ---
 
@@ -140,7 +190,26 @@ Do not treat `RegistryRef` as a trust anchor in risk engines without independent
 
 ---
 
-## 7) Security notes for indexers
+## 7) Contract schema-version guard
+
+The backend must call `get_version()` at startup and refuse to index the contract
+unless the returned schema version is within the supported range.
+
+- **Supported schema range:** `7` through `7` (inclusive)
+- **Default configuration:** `ESCROW_SUPPORTED_SCHEMA_MIN=7`
+- **Maximum configuration:** `ESCROW_SUPPORTED_SCHEMA_MAX=7`
+
+The supported range is intentionally narrow until every indexer read and state
+projection is verified against a newer storage layout. Operators must not widen
+the range to index an unknown schema. The guard fails before event subscription
+or snapshot reads begin.
+
+The offline snapshot tool applies the same guard in
+[`backend/backup_escrow_state.py`](/workspaces/KARIS-KY/backend/backup_escrow_state.py).
+
+---
+
+## 8) Security notes for indexers
 
 - Unsupported token economics (fee-on-transfer/rebasing/hook tokens) are out of scope for escrow
   accounting and are expected to fail closed at transfer balance checks in
@@ -148,4 +217,109 @@ Do not treat `RegistryRef` as a trust anchor in risk engines without independent
 - Indexers should surface these failures as integration alerts, not silently smooth them over.
 - Treat attestation and collateral entries as metadata records unless/until on-chain enforcement is
   explicitly introduced by contract APIs.
+
+---
+
+## 9) Prometheus metrics (`/metrics`)
+
+The backend exposes a dependency-light Prometheus text-format (v0.0.4) scrape endpoint at
+`GET /metrics`. The registry is in-process and lock-protected; no external metrics stack is
+required to serve it.
+
+### Scrape configuration and auth classification
+
+- **Path:** `/metrics` (GET only; other methods return `405`).
+- **Auth classification:** `/metrics` is classified as an **unauthenticated operational
+  endpoint**, alongside `/health`. It must never expose secrets, request bodies, or
+  per-investor identifiers. If `METRICS_AUTH_TOKEN` is set, scrapers must send
+  `Authorization: Bearer <token>`; unauthenticated scrapes then receive `401`.
+- **Scrape interval:** 15s recommended (30s acceptable). All series are gauges/counters and are
+  safe to scrape concurrently; histograms are cumulative.
+- **Cardinality guard:** label values are bounded (`route`, `method`, `status_class`,
+  `error_code`, `outcome`, `reason`). Never label by tx hash, ledger, investor address, or raw
+  error strings.
+- **Prometheus job example:**
+
+```yaml
+scrape_configs:
+  - job_name: escrow-indexer
+    metrics_path: /metrics
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["escrow-indexer:8080"]
+    # Only when METRICS_AUTH_TOKEN is configured:
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/metrics-token
+```
+
+### Ingestion metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `karis_indexer_ingestion_events_total` | counter | `outcome` | Events applied or dropped as duplicates. |
+| `karis_indexer_dedupe_drops_total` | counter | — | Duplicate event idempotency keys skipped. |
+| `karis_indexer_backfill_events_total` | counter | `outcome` | Events applied or deduplicated during a gap backfill. |
+| `karis_indexer_backfill_runs_total` | counter | `outcome` | Backfill runs started, completed, or failed. |
+| `karis_indexer_cursor_ledger` | gauge | — | Last ledger atomically committed with event projections. |
+| `karis_indexer_chainhead_ledger` | gauge | — | Latest ledger observed from the RPC provider. |
+| `karis_indexer_cursor_lag_ledgers` | gauge | — | `chainhead_ledger - cursor_ledger`; primary lag signal. |
+| `karis_indexer_backfill_mode` | gauge | — | `1` when backfill is active or unresolved; otherwise `0`. |
+| `karis_indexer_backfill_progress_ledger` | gauge | — | Highest ledger confirmed during the current backfill attempt. |
+
+### RPC wrapper metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `escrow_rpc_requests_total` | counter | `method`, `outcome` | RPC calls by method and outcome (`ok`, `error`, `timeout`). |
+| `escrow_rpc_retries_total` | counter | `method`, `reason` | Retry attempts (`timeout`, `rate_limited`, `provider_error`, `stale_ledger`). |
+| `escrow_rpc_request_duration_seconds` | histogram | `method` | RPC latency histogram (buckets: 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10). |
+| `escrow_rpc_breaker_state` | gauge | `provider` | Circuit breaker state: `0`=closed, `1`=half-open, `2`=open. |
+| `escrow_rpc_breaker_transitions_total` | counter | `provider`, `to` | Breaker transitions (`closed`, `half_open`, `open`). |
+| `escrow_rpc_provider_disagreement_total` | counter | `provider` | Reads where providers disagreed on ledger/state. |
+
+### HTTP layer metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `escrow_http_requests_total` | counter | `route`, `method`, `status_class` | Requests by normalized route, method, and status class (`2xx`, `4xx`, `5xx`). |
+| `escrow_http_request_duration_seconds` | histogram | `route`, `method` | Request latency histogram (buckets: 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5). |
+| `escrow_http_in_flight_requests` | gauge | — | Requests currently being served. |
+| `escrow_http_errors_total` | counter | `route`, `status_class` | Non-2xx responses by route and class. |
+
+`route` is the matched route template (e.g. `/escrow/{id}`), never the raw path, to keep
+cardinality bounded.
+
+### Contract error-code metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `escrow_contract_errors_total` | counter | `route`, `error_code` | Contract error codes surfaced per route (e.g. `NotAuthorized`, `InvalidState`, `FundingClosed`). |
+| `escrow_contract_error_rate` | gauge | `route` | Rolling error ratio per route over the last window (0..1). |
+
+`error_code` is the normalized contract error variant name, not a free-form message.
+
+### Health/alert bridge metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `escrow_health_status` | gauge | `check` | Health check state: `0`=ok, `1`=warn, `2`=critical. |
+| `escrow_alerts_emitted_total` | counter | `severity`, `rule` | Alert events emitted by the health-alert module. |
+
+### Alert threshold mapping
+
+Concrete thresholds used by the runbook (`docs/OPERATOR_RUNBOOK.md`):
+
+- **Cursor lag warning:** `karis_indexer_cursor_lag_ledgers > 5` for 2m.
+- **Cursor lag critical/page:** `karis_indexer_cursor_lag_ledgers > 25` for 5m.
+- **Backfill unresolved:** page if `karis_indexer_backfill_mode == 1` for 5m.
+- **Breaker open:** `escrow_rpc_breaker_state == 2` for 1m.
+- **RPC retry storm:** `rate(escrow_rpc_retries_total[5m]) > 1` per method.
+- **Dedupe anomaly:** `rate(escrow_indexer_dedupe_drops_total[5m])` sustained above baseline.
+- **HTTP 5xx:** `rate(escrow_http_requests_total{status_class="5xx"}[5m]) > 0`.
+- **Contract error spike:** `rate(escrow_contract_errors_total[5m]) > 0.5` per route.
+- **Reconcile drift:** `increase(escrow_indexer_reconcile_drift_total[10m]) > 0`.
+
+A sample Grafana dashboard covering these series is committed at
+`docs/grafana-escrow-indexer-dashboard.json`.
 
